@@ -495,6 +495,91 @@ exports.updateProfile = asyncErrorHandler(async (req, res, next) => {
 
 // ADMIN DASHBOARD
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Parse a "from"/"to" query value. Date-only values (YYYY-MM-DD) get UTC day
+// boundaries so the whole day is included.
+const parseDashboardDate = (value, endOfDay) => {
+    if (!value) return null;
+    const raw = String(value).trim();
+    if (!raw) return null;
+
+    const dateOnlyMatch = /^\d{4}-\d{2}-\d{2}$/.test(raw);
+    const parsed = new Date(dateOnlyMatch ? `${raw}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}Z` : raw);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return parsed;
+};
+
+// Keep the number of chart points readable: daily up to ~2 months, then
+// weekly up to ~2 years, then monthly.
+const pickDashboardBucket = (from, to) => {
+    const days = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / DAY_MS));
+    if (days <= 62) return 'day';
+    if (days <= 730) return 'week';
+    return 'month';
+};
+
+const startOfIsoWeek = (date) => {
+    const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    const day = d.getUTCDay() || 7;
+    if (day !== 1) d.setUTCDate(d.getUTCDate() - (day - 1));
+    return d;
+};
+
+const isoWeekLabel = (date) => {
+    const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    const day = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - day); // Thursday of the ISO week
+    const isoYear = d.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+    const week = Math.ceil(((d.getTime() - yearStart.getTime()) / DAY_MS + 1) / 7);
+    return `${isoYear}-W${String(week).padStart(2, '0')}`;
+};
+
+// Bucket keys must match the format used by the MongoDB $dateToString group.
+const buildDashboardRangeLabels = (from, to, bucket) => {
+    const labels = [];
+
+    if (bucket === 'day') {
+        let cursor = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
+        const end = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
+        while (cursor.getTime() <= end && labels.length < 1500) {
+            labels.push(cursor.toISOString().slice(0, 10));
+            cursor = new Date(cursor.getTime() + DAY_MS);
+        }
+        return labels;
+    }
+
+    if (bucket === 'week') {
+        let cursor = startOfIsoWeek(from);
+        while (cursor.getTime() <= to.getTime() && labels.length < 1500) {
+            labels.push(isoWeekLabel(cursor));
+            cursor = new Date(cursor.getTime() + 7 * DAY_MS);
+        }
+        return labels;
+    }
+
+    let year = from.getUTCFullYear();
+    let month = from.getUTCMonth();
+    const endYear = to.getUTCFullYear();
+    const endMonth = to.getUTCMonth();
+    while ((year < endYear || (year === endYear && month <= endMonth)) && labels.length < 1500) {
+        labels.push(`${year}-${String(month + 1).padStart(2, '0')}`);
+        month += 1;
+        if (month > 11) {
+            month = 0;
+            year += 1;
+        }
+    }
+    return labels;
+};
+
+const buildDashboardBucketExpression = (bucket) => {
+    if (bucket === 'day') return { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } };
+    if (bucket === 'week') return { $dateToString: { format: '%G-W%V', date: '$createdAt' } };
+    return { $dateToString: { format: '%Y-%m', date: '$createdAt' } };
+};
+
 exports.getAdminDashboardStats = asyncErrorHandler(async (req, res) => {
     const currentYear = new Date().getFullYear();
     const years = [currentYear - 2, currentYear - 1, currentYear];
@@ -661,6 +746,82 @@ exports.getAdminDashboardStats = asyncErrorHandler(async (req, res) => {
         bucket.monthly[monthIndex] = Number(row?.total || 0);
     }
 
+    // Optional custom date range for the admin charts.
+    const rangeFrom = parseDashboardDate(req?.query?.from, false);
+    const rangeTo = parseDashboardDate(req?.query?.to, true);
+    const rangeRequested = Boolean(req?.query?.from || req?.query?.to);
+
+    if (rangeRequested && (!rangeFrom || !rangeTo)) {
+        return res.status(400).json({
+            success: false,
+            message: 'Invalid date filter. Send both "from" and "to" as YYYY-MM-DD or ISO dates.',
+        });
+    }
+
+    if (rangeFrom && rangeTo && rangeFrom.getTime() > rangeTo.getTime()) {
+        return res.status(400).json({
+            success: false,
+            message: 'Invalid date filter: "from" must be before "to".',
+        });
+    }
+
+    let range = null;
+    if (rangeFrom && rangeTo) {
+        const requestedBucket = String(req?.query?.bucket || '').toLowerCase();
+        const bucket = ['day', 'week', 'month'].includes(requestedBucket)
+            ? requestedBucket
+            : pickDashboardBucket(rangeFrom, rangeTo);
+
+        const rangeMatch = { createdAt: { $gte: rangeFrom, $lte: rangeTo } };
+
+        const [salesRows, rangeStatusRows] = await Promise.all([
+            Order.aggregate([
+                { $match: rangeMatch },
+                {
+                    $group: {
+                        _id: buildDashboardBucketExpression(bucket),
+                        total: { $sum: '$totalPrice' },
+                        orders: { $sum: 1 },
+                    },
+                },
+                { $sort: { _id: 1 } },
+            ]),
+            Order.aggregate([
+                { $match: rangeMatch },
+                { $group: { _id: '$orderStatus', count: { $sum: 1 } } },
+            ]),
+        ]);
+
+        const labels = buildDashboardRangeLabels(rangeFrom, rangeTo, bucket);
+        const salesByBucket = new Map();
+        const ordersByBucket = new Map();
+
+        for (const row of salesRows || []) {
+            const key = String(row?._id || '');
+            if (!key) continue;
+            salesByBucket.set(key, Number(row?.total || 0));
+            ordersByBucket.set(key, Number(row?.orders || 0));
+        }
+
+        const rangeOrderStatus = {};
+        for (const row of rangeStatusRows || []) {
+            const key = String(row?._id || 'Unknown').trim() || 'Unknown';
+            rangeOrderStatus[key] = Number(row?.count || 0);
+        }
+
+        range = {
+            from: rangeFrom.toISOString(),
+            to: rangeTo.toISOString(),
+            bucket,
+            labels,
+            sales: labels.map((label) => Number(salesByBucket.get(label) || 0)),
+            orders: labels.map((label) => Number(ordersByBucket.get(label) || 0)),
+            totalSales: (salesRows || []).reduce((sum, row) => sum + Number(row?.total || 0), 0),
+            totalOrders: (salesRows || []).reduce((sum, row) => sum + Number(row?.orders || 0), 0),
+            orderStatus: rangeOrderStatus,
+        };
+    }
+
     return res.status(200).json({
         success: true,
         summary: {
@@ -678,6 +839,7 @@ exports.getAdminDashboardStats = asyncErrorHandler(async (req, res) => {
         charts: {
             yearlySales,
             orderStatus,
+            range,
             productsByCategory,
             stockBreakdown: {
                 outOfStock,

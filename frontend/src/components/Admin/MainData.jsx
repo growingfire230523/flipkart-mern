@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import 'chart.js/auto';
 import { Doughnut, Line, Pie, Bar } from 'react-chartjs-2';
 import { categories } from '../../utils/constants';
 import MetaData from '../Layouts/MetaData';
 import axios from 'axios';
 import { useSnackbar } from 'notistack';
+import { useNavigate } from 'react-router-dom';
 
 const CT_COLORS = {
     burgundy: '#6b1f2c',
@@ -16,31 +17,40 @@ const CT_COLORS = {
 
 const MainData = () => {
     const { enqueueSnackbar } = useSnackbar();
+    const navigate = useNavigate();
 
     const [dashboardStats, setDashboardStats] = useState(null);
+    const [dateFilter, setDateFilter] = useState({ from: '', to: '', bucket: 'auto' });
+    const [rangeLoading, setRangeLoading] = useState(false);
     const [dealEndsAt, setDealEndsAt] = useState(null);
     const [dealOfDayEndsAt, setDealOfDayEndsAt] = useState(null);
     const [mailListCount, setMailListCount] = useState(0);
     const [dealTimer, setDealTimer] = useState('');
     const [dealOfDayTimer, setDealOfDayTimer] = useState('');
 
-    useEffect(() => {
-        let mounted = true;
-
-        const loadDashboardStats = async () => {
-            try {
-                const { data } = await axios.get('/api/v1/admin/dashboard/stats');
-                if (!mounted) return;
-                setDashboardStats(data || null);
-            } catch (e) {
-                if (!mounted) return;
-                enqueueSnackbar(e?.response?.data?.message || e.message || 'Failed to load dashboard stats', { variant: 'error' });
+    const loadDashboardStats = useCallback(async (range = null) => {
+        const params = range && range.from && range.to
+            ? {
+                from: range.from,
+                to: range.to,
+                ...(range.bucket && range.bucket !== 'auto' ? { bucket: range.bucket } : {}),
             }
-        };
+            : undefined;
 
-        loadDashboardStats();
-        return () => { mounted = false; };
+        setRangeLoading(true);
+        try {
+            const { data } = await axios.get('/api/v1/admin/dashboard/stats', { params });
+            setDashboardStats(data || null);
+        } catch (e) {
+            enqueueSnackbar(e?.response?.data?.message || e.message || 'Failed to load dashboard stats', { variant: 'error' });
+        } finally {
+            setRangeLoading(false);
+        }
     }, [enqueueSnackbar]);
+
+    useEffect(() => {
+        loadDashboardStats();
+    }, [loadDashboardStats]);
 
     useEffect(() => {
         let mounted = true;
@@ -88,13 +98,64 @@ const MainData = () => {
         return () => clearInterval(id);
     }, [dealEndsAt, dealOfDayEndsAt]);
 
+    const toIsoDate = (value) => {
+        const d = new Date(value);
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    };
+
+    const applyDateFilter = (next) => {
+        if (!next.from || !next.to) {
+            enqueueSnackbar('Select both a start date and an end date.', { variant: 'error' });
+            return;
+        }
+        if (next.from > next.to) {
+            enqueueSnackbar('The start date must be before the end date.', { variant: 'error' });
+            return;
+        }
+        setDateFilter(next);
+        loadDashboardStats(next);
+    };
+
+    const clearDateFilter = () => {
+        setDateFilter({ from: '', to: '', bucket: 'auto' });
+        loadDashboardStats(null);
+    };
+
+    const applyPreset = (preset) => {
+        const today = new Date();
+        let from = new Date();
+        let bucket = 'auto';
+
+        if (preset === 'week') {
+            from.setDate(from.getDate() - 55); // last 8 ISO weeks
+            bucket = 'week';
+        } else if (preset === 'month') {
+            from = new Date(today.getFullYear(), today.getMonth() - 11, 1); // last 12 months
+            bucket = 'month';
+        } else if (preset === 'year') {
+            from = new Date(today.getFullYear(), 0, 1);
+            bucket = 'month';
+        } else {
+            from.setDate(from.getDate() - 6); // last 7 days
+            bucket = 'day';
+        }
+
+        applyDateFilter({ from: toIsoDate(from), to: toIsoDate(today), bucket });
+    };
+
     const summary = dashboardStats?.summary || {};
     const charts = dashboardStats?.charts || {};
+    const range = charts?.range || null;
     const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const currentYear = new Date().getFullYear();
     const yearlySales = Array.isArray(charts?.yearlySales) ? charts.yearlySales : [];
 
-    const lineState = {
+    const bucketLabel = range?.bucket === 'day' ? 'Daily' : range?.bucket === 'week' ? 'Weekly' : 'Monthly';
+
+    const yearlyLineState = {
         labels: months,
         datasets: [
             {
@@ -118,17 +179,73 @@ const MainData = () => {
         ],
     };
 
+    const lineState = range
+        ? {
+            labels: range.labels || [],
+            datasets: [
+                {
+                    label: `${bucketLabel} sales (₹)`,
+                    borderColor: CT_COLORS.green,
+                    backgroundColor: CT_COLORS.green,
+                    data: range.sales || [],
+                    tension: 0.25,
+                },
+            ],
+        }
+        : yearlyLineState;
+
     const statuses = ['Processing', 'Shipped', 'Delivered'];
+    const statusSource = range ? (range.orderStatus || {}) : (charts?.orderStatus || {});
     const pieState = {
         labels: statuses,
         datasets: [
             {
                 backgroundColor: [CT_COLORS.rose, CT_COLORS.gold, CT_COLORS.green],
                 hoverBackgroundColor: [CT_COLORS.rose, CT_COLORS.gold, CT_COLORS.green],
-                data: statuses.map((status) => Number(charts?.orderStatus?.[status] || 0)),
+                data: statuses.map((status) => Number(statusSource?.[status] || 0)),
             },
         ],
     };
+
+    // Tap a category bar to open the products page with that category filter.
+    const openCategoryProducts = (category) => {
+        if (!category) return;
+        navigate(`/admin/products?category=${encodeURIComponent(category)}`);
+    };
+
+    // Tap the stock doughnut to open the products page filtered by stock.
+    const openStockProducts = (statusIndex) => {
+        if (statusIndex === 0) {
+            navigate('/admin/products?stockStatus=out');
+        } else if (statusIndex === 1) {
+            navigate('/admin/products?stockStatus=in');
+        }
+    };
+
+    const mergeOptions = (extra = {}) => ({
+        ...extra,
+        onHover: (event, elements) => {
+            if (event?.native?.target) {
+                event.native.target.style.cursor = elements?.length ? 'pointer' : 'default';
+            }
+        },
+    });
+
+    const barOptions = mergeOptions({
+        onClick: (event, elements) => {
+            const index = elements?.[0]?.index;
+            if (index === undefined) return;
+            openCategoryProducts(categories[index]);
+        },
+    });
+
+    const doughnutOptions = mergeOptions({
+        onClick: (event, elements) => {
+            const index = elements?.[0]?.index;
+            if (index === undefined) return;
+            openStockProducts(index);
+        },
+    });
 
     const doughnutState = {
         labels: ['Out of Stock', 'In Stock'],
@@ -229,25 +346,126 @@ const MainData = () => {
                 </div>
             </div>
 
+            <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-4 text-sm">
+                <div className="flex flex-wrap items-end gap-3">
+                    <div className="flex flex-col gap-1">
+                        <label htmlFor="stats-from" className="text-primary-grey font-brandSerif uppercase tracking-wide text-[11px]">From</label>
+                        <input
+                            id="stats-from"
+                            type="date"
+                            value={dateFilter.from}
+                            max={dateFilter.to || undefined}
+                            onChange={(e) => setDateFilter((prev) => ({ ...prev, from: e.target.value }))}
+                            className="border border-gray-300 rounded-lg px-3 py-2 text-sm text-primary-darkBlue"
+                        />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                        <label htmlFor="stats-to" className="text-primary-grey font-brandSerif uppercase tracking-wide text-[11px]">To</label>
+                        <input
+                            id="stats-to"
+                            type="date"
+                            value={dateFilter.to}
+                            min={dateFilter.from || undefined}
+                            onChange={(e) => setDateFilter((prev) => ({ ...prev, to: e.target.value }))}
+                            className="border border-gray-300 rounded-lg px-3 py-2 text-sm text-primary-darkBlue"
+                        />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                        <label htmlFor="stats-bucket" className="text-primary-grey font-brandSerif uppercase tracking-wide text-[11px]">Group by</label>
+                        <select
+                            id="stats-bucket"
+                            value={dateFilter.bucket}
+                            onChange={(e) => setDateFilter((prev) => ({ ...prev, bucket: e.target.value }))}
+                            className="border border-gray-300 rounded-lg px-3 py-2 text-sm text-primary-darkBlue"
+                        >
+                            <option value="auto">Auto</option>
+                            <option value="day">Day</option>
+                            <option value="week">Week</option>
+                            <option value="month">Month</option>
+                        </select>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => applyDateFilter(dateFilter)}
+                        disabled={rangeLoading}
+                        className="bg-primary-darkBlue hover:opacity-90 disabled:opacity-50 text-white rounded-lg px-4 py-2 text-sm"
+                    >
+                        {rangeLoading ? 'Loading…' : 'Apply'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={clearDateFilter}
+                        disabled={rangeLoading}
+                        className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 rounded-lg px-4 py-2 text-sm text-primary-darkBlue"
+                    >
+                        Reset
+                    </button>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                    {[
+                        { key: 'day', label: 'Last 7 days' },
+                        { key: 'week', label: 'Last 8 weeks' },
+                        { key: 'month', label: 'Last 12 months' },
+                        { key: 'year', label: 'This year' },
+                    ].map((preset) => (
+                        <button
+                            key={preset.key}
+                            type="button"
+                            onClick={() => applyPreset(preset.key)}
+                            disabled={rangeLoading}
+                            className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 rounded-full px-3 py-1 text-xs text-primary-darkBlue"
+                        >
+                            {preset.label}
+                        </button>
+                    ))}
+                </div>
+
+                <p className="mt-3 text-xs text-primary-grey">
+                    {range
+                        ? `Showing ${bucketLabel.toLowerCase()} sales from ${toIsoDate(range.from)} to ${toIsoDate(range.to)} · ₹${Number(range.totalSales || 0).toLocaleString()} · ${Number(range.totalOrders || 0).toLocaleString()} orders`
+                        : 'No date filter. The sales chart compares the last three years month by month.'}
+                </p>
+            </div>
+
             <div className="flex flex-col sm:flex-row justify-between gap-3 sm:gap-8 min-w-full text-sm">
                 <div className="bg-white border border-gray-200 rounded-xl h-auto w-full shadow-sm p-4">
+                    <div className="flex flex-wrap items-baseline justify-between gap-1 mb-3 pb-2 border-b border-gray-100">
+                        <span className="text-xs sm:text-sm font-brandSerif uppercase tracking-wide text-primary-darkBlue">
+                            {range ? `${bucketLabel} Sales` : 'Yearly Sales'}
+                        </span>
+                        {range && (
+                            <span className="text-[11px] text-primary-grey">
+                                {toIsoDate(range.from)} → {toIsoDate(range.to)}
+                            </span>
+                        )}
+                    </div>
                     <Line data={lineState} />
                 </div>
 
                 <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-4 text-center">
-                    <span className="text-xs sm:text-sm font-brandSerif uppercase tracking-wide text-primary-darkBlue">Order Status</span>
+                    <span className="text-xs sm:text-sm font-brandSerif uppercase tracking-wide text-primary-darkBlue">
+                        Order Status{range ? ' (selected range)' : ''}
+                    </span>
                     <Pie data={pieState} />
                 </div>
             </div>
 
             <div className="flex flex-col sm:flex-row justify-between gap-3 sm:gap-8 min-w-full mb-6 text-sm">
                 <div className="bg-white border border-gray-200 rounded-xl h-auto w-full shadow-sm p-4">
-                    <Bar data={barState} />
+                    <div className="flex flex-wrap items-baseline justify-between gap-1 mb-3 pb-2 border-b border-gray-100">
+                        <span className="text-xs sm:text-sm font-brandSerif uppercase tracking-wide text-primary-darkBlue">
+                            Products By Category
+                        </span>
+                        <span className="text-[11px] text-primary-grey">Tap a bar to list products in that category</span>
+                    </div>
+                    <Bar data={barState} options={barOptions} />
                 </div>
 
                 <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-4 text-center">
                     <span className="text-xs sm:text-sm font-brandSerif uppercase tracking-wide text-primary-darkBlue">Stock Status</span>
-                    <Doughnut data={doughnutState} />
+                    <Doughnut data={doughnutState} options={doughnutOptions} />
+                    <p className="mt-2 text-[11px] text-primary-grey">Tap In Stock or Out of Stock to list those products</p>
                 </div>
             </div>
         </>

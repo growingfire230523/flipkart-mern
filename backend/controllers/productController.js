@@ -1459,7 +1459,45 @@ exports.getAdminProducts = asyncErrorHandler(async (req, res, next) => {
         if (stockLte !== undefined) query.stock.$lte = stockLte;
     }
 
-    const hasAnyFilter = Boolean(keywordRaw || category || subCategory || priceGte !== undefined || priceLte !== undefined || stockGte !== undefined || stockLte !== undefined);
+    // Same rule as the dashboard stock doughnut:
+    // a variant product is OOS when every variant has stock <= 0,
+    // a plain product when its own stock <= 0.
+    const stockStatus = String(req.query.stockStatus || '').trim().toLowerCase();
+
+    if (stockStatus === 'in' || stockStatus === 'out') {
+        const variantStock = (field) => ({ $ifNull: [`$${field}`, []] });
+        const isVariantOOS = (field) => ({
+            $cond: {
+                if: { $gt: [{ $size: variantStock(field) }, 0] },
+                then: { $lte: [{ $max: { $map: { input: variantStock(field), as: 'v', in: '$$v.stock' } } }, 0] },
+                else: { $lte: ['$stock', 0] },
+            },
+        });
+
+        const isOOS = {
+            $cond: {
+                if: { $eq: ['$isVolumeProduct', true] },
+                then: isVariantOOS('volumeVariants'),
+                else: {
+                    $cond: {
+                        if: { $eq: ['$isSizeProduct', true] },
+                        then: isVariantOOS('sizeVariants'),
+                        else: {
+                            $cond: {
+                                if: { $eq: ['$isColorProduct', true] },
+                                then: isVariantOOS('colorVariants'),
+                                else: { $lte: ['$stock', 0] },
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        query.$expr = { $eq: [isOOS, stockStatus === 'out'] };
+    }
+
+    const hasAnyFilter = Boolean(keywordRaw || category || subCategory || stockStatus === 'in' || stockStatus === 'out' || priceGte !== undefined || priceLte !== undefined || stockGte !== undefined || stockLte !== undefined);
 
     if (!hasPaginationParams && !hasAnyFilter) {
         const products = await Product.find();

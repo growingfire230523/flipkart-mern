@@ -183,6 +183,9 @@ export const getAdminProducts = (page, limit, filters = {}) => async (dispatch) 
         setRange('price', filters?.priceMin, filters?.priceMax);
         setRange('stock', filters?.stockMin, filters?.stockMax);
 
+        const stockStatus = String(filters?.stockStatus || '').trim().toLowerCase();
+        if (stockStatus === 'in' || stockStatus === 'out') params.set('stockStatus', stockStatus);
+
         const qs = params.toString();
         if (qs) url += `?${qs}`;
 

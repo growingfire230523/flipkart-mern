@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useSnackbar } from 'notistack';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { clearErrors, deleteProduct, getAdminProducts } from '../../actions/productAction';
 import Rating from '@mui/material/Rating';
 import IconButton from '@mui/material/IconButton';
@@ -12,7 +12,7 @@ import { DELETE_PRODUCT_RESET } from '../../constants/productConstants';
 import Actions from './Actions';
 import MetaData from '../Layouts/MetaData';
 import BackdropLoader from '../Layouts/BackdropLoader';
-import { categories } from '../../utils/constants';
+import { categories, subCategoriesByCategory } from '../../utils/constants';
 
 const ProductTable = () => {
 
@@ -27,16 +27,50 @@ const ProductTable = () => {
     const [pageSize, setPageSize] = useState(500);
     const [page, setPage] = useState(0);
 
-    const [keyword, setKeyword] = useState('');
-    const [category, setCategory] = useState('');
-    const [priceMin, setPriceMin] = useState('');
-    const [priceMax, setPriceMax] = useState('');
-    const [stockMin, setStockMin] = useState('');
-    const [stockMax, setStockMax] = useState('');
+    // Read the first filter values from the URL, so dashboard chart taps can prefill them.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const initialFilters = useMemo(() => ({
+        keyword: searchParams.get('keyword') || '',
+        category: searchParams.get('category') || '',
+        subCategory: searchParams.get('subCategory') || '',
+        priceMin: searchParams.get('priceMin') || '',
+        priceMax: searchParams.get('priceMax') || '',
+        stockMin: searchParams.get('stockMin') || '',
+        stockMax: searchParams.get('stockMax') || '',
+        stockStatus: ['in', 'out'].includes(searchParams.get('stockStatus')) ? searchParams.get('stockStatus') : '',
+    }), []);
+
+    const [keyword, setKeyword] = useState(initialFilters.keyword);
+    const [category, setCategory] = useState(initialFilters.category);
+    const [subCategory, setSubCategory] = useState(initialFilters.subCategory);
+    const [priceMin, setPriceMin] = useState(initialFilters.priceMin);
+    const [priceMax, setPriceMax] = useState(initialFilters.priceMax);
+    const [stockMin, setStockMin] = useState(initialFilters.stockMin);
+    const [stockMax, setStockMax] = useState(initialFilters.stockMax);
+    const [stockStatus, setStockStatus] = useState(initialFilters.stockStatus);
+    const [advancedOpen, setAdvancedOpen] = useState(Boolean(
+        initialFilters.subCategory || initialFilters.priceMin || initialFilters.priceMax
+        || initialFilters.stockMin || initialFilters.stockMax
+    ));
+
+    // Keep the URL in step with the filters, so a reload or a shared link keeps them.
+    useEffect(() => {
+        const next = new URLSearchParams();
+        const trimmedKeyword = keyword.trim();
+        if (trimmedKeyword) next.set('keyword', trimmedKeyword);
+        if (category) next.set('category', category);
+        if (subCategory) next.set('subCategory', subCategory);
+        if (String(priceMin) !== '') next.set('priceMin', String(priceMin));
+        if (String(priceMax) !== '') next.set('priceMax', String(priceMax));
+        if (String(stockMin) !== '') next.set('stockMin', String(stockMin));
+        if (String(stockMax) !== '') next.set('stockMax', String(stockMax));
+        if (stockStatus) next.set('stockStatus', stockStatus);
+        setSearchParams(next, { replace: true });
+    }, [keyword, category, subCategory, priceMin, priceMax, stockMin, stockMax, stockStatus, setSearchParams]);
 
     useEffect(() => {
         setPage(0);
-    }, [keyword, category, priceMin, priceMax, stockMin, stockMax]);
+    }, [keyword, category, subCategory, priceMin, priceMax, stockMin, stockMax, stockStatus]);
 
     useEffect(() => {
         if (error) {
@@ -55,13 +89,15 @@ const ProductTable = () => {
             getAdminProducts(page + 1, pageSize, {
                 keyword,
                 category,
+                subCategory,
                 priceMin,
                 priceMax,
                 stockMin,
                 stockMax,
+                stockStatus,
             })
         );
-    }, [dispatch, error, deleteError, isDeleted, enqueueSnackbar, page, pageSize, keyword, category, priceMin, priceMax, stockMin, stockMax]);
+    }, [dispatch, error, deleteError, isDeleted, enqueueSnackbar, page, pageSize, keyword, category, subCategory, priceMin, priceMax, stockMin, stockMax, stockStatus]);
 
     const deleteProductHandler = (id) => {
         dispatch(deleteProduct(id));
@@ -77,15 +113,60 @@ const ProductTable = () => {
                 getAdminProducts(page + 1, pageSize, {
                     keyword,
                     category,
+                    subCategory,
                     priceMin,
                     priceMax,
                     stockMin,
                     stockMax,
+                    stockStatus,
                 })
             );
         } catch (e) {
             enqueueSnackbar(e?.response?.data?.message || e.message || 'Failed to update deal', { variant: 'error' });
         }
+    };
+
+    // Sub category list follows the chosen category.
+    const subCategoryOptions = useMemo(() => (
+        category ? (subCategoriesByCategory[category] || []) : []
+    ), [category]);
+
+    const handleCategoryChange = (value) => {
+        setCategory(value);
+        const allowed = subCategoriesByCategory[value] || [];
+        if (subCategory && !allowed.includes(subCategory)) setSubCategory('');
+    };
+
+    const activeFilters = [];
+    if (keyword.trim()) activeFilters.push({ key: 'keyword', label: `Search: ${keyword.trim()}` });
+    if (category) activeFilters.push({ key: 'category', label: `Category: ${category}` });
+    if (subCategory) activeFilters.push({ key: 'subCategory', label: `Sub category: ${subCategory}` });
+    if (stockStatus) activeFilters.push({ key: 'stockStatus', label: stockStatus === 'out' ? 'Out of stock' : 'In stock' });
+    if (String(priceMin) !== '' || String(priceMax) !== '') {
+        activeFilters.push({ key: 'price', label: `Price: ${priceMin || '0'} to ${priceMax || 'any'}` });
+    }
+    if (String(stockMin) !== '' || String(stockMax) !== '') {
+        activeFilters.push({ key: 'stock', label: `Stock qty: ${stockMin || '0'} to ${stockMax || 'any'}` });
+    }
+
+    const clearFilter = (key) => {
+        if (key === 'keyword') setKeyword('');
+        if (key === 'category') { setCategory(''); setSubCategory(''); }
+        if (key === 'subCategory') setSubCategory('');
+        if (key === 'stockStatus') setStockStatus('');
+        if (key === 'price') { setPriceMin(''); setPriceMax(''); }
+        if (key === 'stock') { setStockMin(''); setStockMax(''); }
+    };
+
+    const clearAllFilters = () => {
+        setKeyword('');
+        setCategory('');
+        setSubCategory('');
+        setStockStatus('');
+        setPriceMin('');
+        setPriceMax('');
+        setStockMin('');
+        setStockMax('');
     };
 
     const rows = [];
@@ -151,72 +232,177 @@ const ProductTable = () => {
                 </div>
             </div>
 
-            <div className="bg-white/70 border border-gray-200 rounded-xl shadow-sm px-3 py-3 mb-3">
-                <div className="flex flex-col lg:flex-row gap-3">
-                    <div className="flex-1">
-                        <label className="block text-xs font-medium text-primary-grey mb-1">Search</label>
+            <div className="bg-white/70 border border-gray-200 rounded-xl shadow-sm px-4 py-4 mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-primary-darkBlue">Filters</span>
+                        {activeFilters.length > 0 ? (
+                            <span className="text-[11px] rounded-full bg-primary-blue/10 text-primary-blue px-2 py-0.5 border border-primary-blue/20">
+                                {activeFilters.length} active
+                            </span>
+                        ) : null}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setAdvancedOpen((open) => !open)}
+                            aria-expanded={advancedOpen}
+                            className="border border-gray-200 rounded-md px-3 py-1.5 text-xs font-medium text-primary-darkBlue bg-white/80 hover:bg-gray-50"
+                        >
+                            {advancedOpen ? 'Hide advanced filters' : 'Advanced filters'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={clearAllFilters}
+                            disabled={activeFilters.length === 0}
+                            className="border border-gray-200 rounded-md px-3 py-1.5 text-xs font-medium text-primary-darkBlue bg-white/80 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                            Clear all
+                        </button>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                    <div className="xl:col-span-2 min-w-0">
+                        <label htmlFor="product-search" className="block text-xs font-medium text-primary-grey mb-1">Search</label>
                         <input
+                            id="product-search"
                             value={keyword}
                             onChange={(e) => setKeyword(e.target.value)}
-                            placeholder="Search by product name or exact ID"
+                            placeholder="Product name or exact ID"
                             className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
                         />
                     </div>
 
-                    <div className="min-w-[220px]">
-                        <label className="block text-xs font-medium text-primary-grey mb-1">Category</label>
+                    <div className="min-w-0">
+                        <label htmlFor="product-category" className="block text-xs font-medium text-primary-grey mb-1">Category</label>
                         <select
+                            id="product-category"
                             value={category}
-                            onChange={(e) => setCategory(e.target.value)}
+                            onChange={(e) => handleCategoryChange(e.target.value)}
                             className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
                         >
-                            <option value="">All</option>
+                            <option value="">All categories</option>
                             {categories.map((c) => (
                                 <option key={c} value={c}>{c}</option>
                             ))}
                         </select>
                     </div>
 
-                    <div className="min-w-[260px]">
-                        <label className="block text-xs font-medium text-primary-grey mb-1">Price Range</label>
-                        <div className="flex items-center gap-2">
-                            <input
-                                type="number"
-                                value={priceMin}
-                                onChange={(e) => setPriceMin(e.target.value)}
-                                placeholder="Min"
-                                className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
-                            />
-                            <input
-                                type="number"
-                                value={priceMax}
-                                onChange={(e) => setPriceMax(e.target.value)}
-                                placeholder="Max"
-                                className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="min-w-[260px]">
-                        <label className="block text-xs font-medium text-primary-grey mb-1">Stock Range</label>
-                        <div className="flex items-center gap-2">
-                            <input
-                                type="number"
-                                value={stockMin}
-                                onChange={(e) => setStockMin(e.target.value)}
-                                placeholder="Min"
-                                className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
-                            />
-                            <input
-                                type="number"
-                                value={stockMax}
-                                onChange={(e) => setStockMax(e.target.value)}
-                                placeholder="Max"
-                                className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
-                            />
-                        </div>
+                    <div className="min-w-0">
+                        <label htmlFor="product-stock-status" className="block text-xs font-medium text-primary-grey mb-1">Stock Status</label>
+                        <select
+                            id="product-stock-status"
+                            value={stockStatus}
+                            onChange={(e) => setStockStatus(e.target.value)}
+                            className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
+                        >
+                            <option value="">All products</option>
+                            <option value="in">In Stock</option>
+                            <option value="out">Out of Stock</option>
+                        </select>
                     </div>
                 </div>
+
+                {advancedOpen ? (
+                    <div className="mt-4 pt-4 border-t border-gray-200">
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                            <div className="min-w-0">
+                                <label htmlFor="product-subcategory" className="block text-xs font-medium text-primary-grey mb-1">Sub Category</label>
+                                <select
+                                    id="product-subcategory"
+                                    value={subCategory}
+                                    onChange={(e) => setSubCategory(e.target.value)}
+                                    disabled={subCategoryOptions.length === 0}
+                                    className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue disabled:opacity-60 disabled:cursor-not-allowed"
+                                >
+                                    <option value="">
+                                        {subCategoryOptions.length === 0 ? 'Select a category first' : 'All sub categories'}
+                                    </option>
+                                    {subCategoryOptions.map((sc) => (
+                                        <option key={sc} value={sc}>{sc}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="min-w-0">
+                                <label className="block text-xs font-medium text-primary-grey mb-1">Price Range (₹)</label>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={priceMin}
+                                        onChange={(e) => setPriceMin(e.target.value)}
+                                        placeholder="Min"
+                                        aria-label="Minimum price"
+                                        className="w-full min-w-0 border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
+                                    />
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={priceMax}
+                                        onChange={(e) => setPriceMax(e.target.value)}
+                                        placeholder="Max"
+                                        aria-label="Maximum price"
+                                        className="w-full min-w-0 border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="min-w-0">
+                                <label className="block text-xs font-medium text-primary-grey mb-1">Stock Quantity Range</label>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={stockMin}
+                                        onChange={(e) => setStockMin(e.target.value)}
+                                        placeholder="Min"
+                                        aria-label="Minimum stock"
+                                        className="w-full min-w-0 border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
+                                    />
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={stockMax}
+                                        onChange={(e) => setStockMax(e.target.value)}
+                                        placeholder="Max"
+                                        aria-label="Maximum stock"
+                                        className="w-full min-w-0 border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="min-w-0 flex items-end">
+                                <p className="text-[11px] text-primary-grey leading-snug">
+                                    Sub category needs a category. Stock status checks every variant before it says out of stock.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                ) : null}
+
+                {activeFilters.length > 0 ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {activeFilters.map((filter) => (
+                            <span
+                                key={filter.key}
+                                className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-3 py-1 text-[11px] text-primary-darkBlue"
+                            >
+                                {filter.label}
+                                <button
+                                    type="button"
+                                    onClick={() => clearFilter(filter.key)}
+                                    aria-label={`Remove ${filter.label}`}
+                                    className="text-primary-grey hover:text-primary-blue leading-none"
+                                >
+                                    ✕
+                                </button>
+                            </span>
+                        ))}
+                    </div>
+                ) : null}
             </div>
 
             <div className="bg-white/80 border border-gray-200 rounded-xl shadow-sm w-full flex flex-col">
