@@ -256,14 +256,20 @@ const UpdateProduct = () => {
     };
     const addNewCategory = () => {
         const v = newCategoryInput.trim().toUpperCase();
-        if (!v || allCategories.includes(v)) return;
-        setSessionExtraCategories((prev) => [...prev, v]);
+        if (!v) return;
+        if (!allCategories.includes(v)) {
+            setSessionExtraCategories((prev) => [...prev, v]);
+        }
+        setSelectedCategories((prev) => (prev.includes(v) ? prev : [...prev, v]));
         setNewCategoryInput("");
     };
     const addNewSubCategory = () => {
         const v = newSubCategoryInput.trim();
-        if (!v || allSubCategories.includes(v)) return;
-        setSessionExtraSubCategories((prev) => [...prev, v]);
+        if (!v) return;
+        if (!allSubCategories.includes(v)) {
+            setSessionExtraSubCategories((prev) => [...prev, v]);
+        }
+        setSelectedSubCategories((prev) => (prev.includes(v) ? prev : [...prev, v]));
         setNewSubCategoryInput("");
     };
 
@@ -552,8 +558,13 @@ const UpdateProduct = () => {
                 }
                 return arr;
             };
-            setSelectedCategories(parseLegacyArray(product.categories, product.category ? [product.category] : []));
-            setSelectedSubCategories(parseLegacyArray(product.subCategories, product.subCategory ? [product.subCategory] : []));
+            const productCategories = parseLegacyArray(product.categories, product.category ? [product.category] : []);
+            const productSubCategories = parseLegacyArray(product.subCategories, product.subCategory ? [product.subCategory] : []);
+            setSelectedCategories(productCategories);
+            setSelectedSubCategories(productSubCategories);
+            // Show the saved values even when they are not in the hardcoded lists yet.
+            setSessionExtraCategories((prev) => Array.from(new Set([...prev, ...productCategories])));
+            setSessionExtraSubCategories((prev) => Array.from(new Set([...prev, ...productSubCategories])));
             setStock(product.stock);
             setWarranty(product.warranty);
             setBrand(product.brand.name);

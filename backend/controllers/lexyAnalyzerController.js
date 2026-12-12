@@ -4,8 +4,7 @@ const Product = require('../models/productModel');
 const asyncErrorHandler = require('../middlewares/asyncErrorHandler');
 const ErrorHandler = require('../utils/errorHandler');
 
-const OPENAI_HOST = 'api.openai.com';
-const OPENAI_CHAT_COMPLETIONS_PATH = '/v1/chat/completions';
+const { getOpenAIEndpoint } = require('../utils/openaiEndpoint');
 
 const shouldAllowInsecureTls = () => {
     const flag =
@@ -71,8 +70,7 @@ const callOpenAIFaceAnalyzer = async ({ apiKey, model, imageDataUrl }) => {
         const req = https.request(
             {
                 method: 'POST',
-                hostname: OPENAI_HOST,
-                path: OPENAI_CHAT_COMPLETIONS_PATH,
+                ...getOpenAIEndpoint('/chat/completions'),
                 headers: {
                     Authorization: `Bearer ${apiKey}`,
                     'Content-Type': 'application/json',
@@ -188,7 +186,7 @@ exports.analyzeFace = asyncErrorHandler(async (req, res, next) => {
     const base64 = fileBuffer.toString('base64');
     const imageDataUrl = `data:${mimeType};base64,${base64}`;
 
-    const model = normalizeString(process.env.LEXY_ANALYZER_MODEL || 'gpt-4o-mini');
+    const model = normalizeString(process.env.LEXY_ANALYZER_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini');
 
     let result;
     try {

@@ -816,3 +816,92 @@ exports.checkCodAvailability = asyncErrorHandler(async (req, res, next) => {
         });
     }
 });
+
+// ── Delivery date check for the product page (public) ──────────────
+// GET /api/v1/shipping/delivery-estimate?pincode=110001&weight=0.5
+// The date comes from Shiprocket serviceability. No date is made up when
+// Shiprocket cannot answer.
+exports.getDeliveryEstimate = asyncErrorHandler(async (req, res, next) => {
+    const pin = String(req.query.pincode || '').trim();
+    if (!/^\d{6}$/.test(pin)) {
+        return next(new ErrorHandler('Enter a valid 6 digit pincode.', 400));
+    }
+
+    if (!shiprocket.isConfigured()) {
+        return res.status(200).json({
+            success: true,
+            serviceable: null,
+            pincode: pin,
+            estimatedDeliveryDate: null,
+            message: 'Delivery check is not available right now.',
+        });
+    }
+
+    const pickupPincode = process.env.SHIPROCKET_PICKUP_PINCODE || '110001';
+    const weightValue = Number(req.query.weight) > 0 ? Number(req.query.weight) : 0.5;
+
+    try {
+        const result = await shiprocket.checkServiceability({
+            pickupPincode,
+            deliveryPincode: pin,
+            weight: weightValue,
+            cod: false,
+        });
+
+        const couriers = result?.data?.available_courier_companies || [];
+        if (!couriers.length) {
+            return res.status(200).json({
+                success: true,
+                serviceable: false,
+                pincode: pin,
+                estimatedDeliveryDate: null,
+                message: 'Delivery is not available at this pincode.',
+            });
+        }
+
+        // Pick the fastest courier, then the cheapest one.
+        const pick = couriers.reduce((best, current) => {
+            if (!best) return current;
+            const bestDays = Number(best.estimated_delivery_days) || Infinity;
+            const currentDays = Number(current.estimated_delivery_days) || Infinity;
+            if (currentDays !== bestDays) return currentDays < bestDays ? current : best;
+            const bestCharge = Number(best.freight_charge || best.rate || 0);
+            const currentCharge = Number(current.freight_charge || current.rate || 0);
+            return currentCharge < bestCharge ? current : best;
+        }, null);
+
+        const etaDays = Number(pick.estimated_delivery_days) || 0;
+        let estimatedDeliveryDate = null;
+
+        if (etaDays > 0) {
+            const dt = new Date();
+            dt.setDate(dt.getDate() + etaDays);
+            estimatedDeliveryDate = dt.toISOString();
+        } else {
+            const raw = pick.etd || pick.estimated_delivery_date;
+            if (raw) {
+                const dt = new Date(raw);
+                if (!Number.isNaN(dt.getTime())) estimatedDeliveryDate = dt.toISOString();
+            }
+        }
+
+        return res.status(200).json({
+            success: true,
+            serviceable: true,
+            pincode: pin,
+            estimatedDeliveryDays: etaDays > 0 ? etaDays : null,
+            estimatedDeliveryDate,
+            courier: pick.courier_name || '',
+            message: estimatedDeliveryDate ? '' : 'Delivery date is not available now.',
+        });
+    } catch (err) {
+        console.warn('[getDeliveryEstimate] Shiprocket check failed:', err.message);
+        return res.status(200).json({
+            success: false,
+            serviceable: null,
+            pincode: pin,
+            estimatedDeliveryDate: null,
+            message: 'Could not check delivery right now. Try again.',
+        });
+    }
+});

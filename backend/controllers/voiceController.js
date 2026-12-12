@@ -3,8 +3,7 @@ const fs = require('fs');
 const asyncErrorHandler = require('../middlewares/asyncErrorHandler');
 const ErrorHandler = require('../utils/errorHandler');
 
-const OPENAI_HOST = 'api.openai.com';
-const OPENAI_AUDIO_TRANSCRIPTIONS_PATH = '/v1/audio/transcriptions';
+const { getOpenAIEndpoint } = require('../utils/openaiEndpoint');
 
 const isPaidVoiceTranscriptionEnabled = () => {
     // Cost safety: disabled by default. Set ENABLE_PAID_VOICE_TRANSCRIPTION=true to enable.
@@ -118,8 +117,7 @@ const callOpenAIAudioTranscription = ({ apiKey, model, fileBuffer, filename, mim
         const req = https.request(
             {
                 method: 'POST',
-                hostname: OPENAI_HOST,
-                path: OPENAI_AUDIO_TRANSCRIPTIONS_PATH,
+                ...getOpenAIEndpoint('/audio/transcriptions'),
                 headers: {
                     Authorization: `Bearer ${apiKey}`,
                     'Content-Type': `multipart/form-data; boundary=${boundary}`,
@@ -314,9 +312,7 @@ exports.textToSpeech = asyncErrorHandler(async (req, res, next) => {
     const postData = JSON.stringify({ model, input: trimmed, voice });
 
     const options = {
-        hostname: OPENAI_HOST,
-        port: 443,
-        path: '/v1/audio/speech',
+        ...getOpenAIEndpoint('/audio/speech'),
         method: 'POST',
         headers: {
             Authorization: `Bearer ${apiKey}`,

@@ -11,9 +11,6 @@ import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
 import FlashOnIcon from '@mui/icons-material/FlashOn';
 import StarIcon from '@mui/icons-material/Star';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
-import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
-import CachedIcon from '@mui/icons-material/Cached';
-import CurrencyRupeeIcon from '@mui/icons-material/CurrencyRupee';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import Dialog from '@mui/material/Dialog';
@@ -24,7 +21,8 @@ import Rating from '@mui/material/Rating';
 import TextField from '@mui/material/TextField';
 import { NEW_REVIEW_RESET } from '../../constants/productConstants';
 import { addItemsToCart } from '../../actions/cartAction';
-import { getDeliveryDate, getDiscount } from '../../utils/functions';
+import { getDiscount } from '../../utils/functions';
+import axios from 'axios';
 import { addToWishlist, removeFromWishlist } from '../../actions/wishlistAction';
 import { addToCompare, removeFromCompare } from '../../actions/compareAction';
 import MetaData from '../Layouts/MetaData';
@@ -62,6 +60,11 @@ const ProductDetails = () => {
 
     const [selectedVariantValue, setSelectedVariantValue] = useState('');
     const [marketingOpen, setMarketingOpen] = useState(true);
+
+    // Delivery check by pincode (date comes from Shiprocket)
+    const [pinCode, setPinCode] = useState('');
+    const [pinChecking, setPinChecking] = useState(false);
+    const [pinResult, setPinResult] = useState(null);
 
     const settings = {
         autoplay: true,
@@ -208,6 +211,39 @@ const ProductDetails = () => {
 
     const handleDialogClose = () => {
         setOpen(!open);
+    }
+
+    const checkDeliveryHandler = async () => {
+        const pin = String(pinCode || '').trim();
+
+        if (!/^\d{6}$/.test(pin)) {
+            setPinResult({ ok: false, message: 'Enter a valid 6 digit pincode.' });
+            return;
+        }
+
+        setPinChecking(true);
+        setPinResult(null);
+
+        try {
+            const { data } = await axios.get(`/api/v1/shipping/delivery-estimate?pincode=${pin}`);
+
+            if (data?.serviceable === false) {
+                setPinResult({ ok: false, message: data?.message || `Delivery is not available at ${pin}.` });
+            } else if (data?.estimatedDeliveryDate) {
+                const date = new Date(data.estimatedDeliveryDate).toLocaleDateString('en-IN', {
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short',
+                });
+                setPinResult({ ok: true, message: `Delivery by ${date} at ${pin}` });
+            } else {
+                setPinResult({ ok: false, message: data?.message || 'Delivery date is not available now.' });
+            }
+        } catch (err) {
+            setPinResult({ ok: false, message: err?.response?.data?.message || 'Could not check delivery. Try again.' });
+        } finally {
+            setPinChecking(false);
+        }
     }
 
     const itemInCart = cartItems.some((i) => {
@@ -546,35 +582,45 @@ const ProductDetails = () => {
                                     )}
                                     {/* <!-- price desc --> */}
 
-                                    {/* <!-- banks offers --> */}
-                                    <p className="text-md font-semibold text-primary-darkBlue mt-1">Available offers</p>
-                                    {Array(3).fill("").map((el, i) => (
-                                        <p className="text-sm flex items-center gap-1" key={i}>
-                                            <span className="text-primary-lightGreen"><LocalOfferIcon sx={{ fontSize: "20px" }} /></span>
-                                            <span className="font-medium ml-2">Bank Offer</span> 15% instant discount on orders of 500 and above <Link className="text-primary-blue font-medium" to="/">T&C</Link>
-                                        </p>
-                                    ))}
-                                    {/* <!-- banks offers --> */}
-
-                                    {/* <!-- warranty & brand --> */}
-                                    <div className="flex flex-wrap gap-6 mt-2 items-center text-sm">
-                                        {product.brand?.logo?.url ? (
+                                    {/* <!-- brand --> */}
+                                    {product.brand?.logo?.url ? (
+                                        <div className="flex flex-wrap gap-6 mt-2 items-center text-sm">
                                             <img draggable="false" className="w-24 h-10 p-1 border border-gray-200 rounded-lg bg-white object-contain" src={product.brand?.logo.url} alt={product.brand && product.brand.name} />
+                                        </div>
+                                    ) : null}
+                                    {/* <!-- brand --> */}
+
+                                    {/* <!-- delivery check by pincode --> */}
+                                    <div className="mt-4 text-sm">
+                                        <p className="text-gray-500 font-medium">Delivery</p>
+                                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                maxLength={6}
+                                                value={pinCode}
+                                                onChange={(e) => setPinCode(e.target.value.replace(/\D/g, ''))}
+                                                onKeyDown={(e) => { if (e.key === 'Enter') checkDeliveryHandler(); }}
+                                                placeholder="Enter PIN code"
+                                                className="w-40 border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none bg-white focus:border-primary-blue"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={checkDeliveryHandler}
+                                                disabled={pinChecking}
+                                                className="px-4 py-2 rounded-xl bg-primary-blue text-white text-sm font-medium disabled:opacity-60"
+                                            >
+                                                {pinChecking ? 'Checking...' : 'Check'}
+                                            </button>
+                                        </div>
+                                        {pinResult?.message ? (
+                                            <p className={`mt-2 font-medium ${pinResult.ok ? 'text-primary-darkBlue' : 'text-red-500'}`}>{pinResult.message}</p>
                                         ) : null}
-                                        <span className="text-primary-grey">{product.warranty} Year Warranty <Link className="font-medium text-primary-blue" to="/">Know More</Link></span>
                                     </div>
-                                    {/* <!-- warranty & brand --> */}
+                                    {/* <!-- delivery check by pincode --> */}
 
-                                    {/* <!-- delivery details --> */}
-                                    <div className="flex gap-16 mt-4 items-center text-sm font-medium">
-                                        <p className="text-gray-500">Delivery</p>
-                                        <span className="text-primary-darkBlue">Delivery by {getDeliveryDate()}</span>
-                                    </div>
-                                    {/* <!-- delivery details --> */}
-
-                                    {/* <!-- highlights & services details --> */}
-                                    <div className="flex flex-col sm:flex-row justify-between">
-                                        {/* <!-- highlights details --> */}
+                                    {/* <!-- highlights details --> */}
+                                    {product.highlights?.length > 0 ? (
                                         <div className="flex gap-16 mt-4 items-stretch text-sm">
                                             <p className="text-gray-500 font-medium">Highlights</p>
 
@@ -586,26 +632,8 @@ const ProductDetails = () => {
                                                 ))}
                                             </ul>
                                         </div>
-                                        {/* <!-- highlights details --> */}
-
-                                        {/* <!-- services details --> */}
-                                        <div className="flex gap-16 mt-4 mr-6 items-stretch text-sm">
-                                            <p className="text-gray-500 font-medium">Services</p>
-                                            <ul className="flex flex-col gap-2">
-                                                <li>
-                                                    <p className="flex items-center gap-3"><span className="text-primary-blue"><VerifiedUserIcon sx={{ fontSize: "18px" }} /></span> {product.warranty} Year</p>
-                                                </li>
-                                                <li>
-                                                    <p className="flex items-center gap-3"><span className="text-primary-blue"><CachedIcon sx={{ fontSize: "18px" }} /></span> 7 Days Replacement Policy</p>
-                                                </li>
-                                                <li>
-                                                    <p className="flex items-center gap-3"><span className="text-primary-blue"><CurrencyRupeeIcon sx={{ fontSize: "18px" }} /></span> Cash on Delivery available</p>
-                                                </li>
-                                            </ul>
-                                        </div>
-                                        {/* <!-- services details --> */}
-                                    </div>
-                                    {/* <!-- highlights & services details --> */}
+                                    ) : null}
+                                    {/* <!-- highlights details --> */}
 
                                     {/* <!-- seller details --> */}
                                     <div className="flex gap-16 mt-4 items-center text-sm font-medium">

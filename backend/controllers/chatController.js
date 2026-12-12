@@ -3,11 +3,10 @@ const ChatSession = require('../models/chatSessionModel');
 const asyncErrorHandler = require('../middlewares/asyncErrorHandler');
 const { getToolsForRole } = require('../services/lexiTools');
 const { executeTool } = require('../services/lexiToolExecutor');
+const { getOpenAIEndpoint } = require('../utils/openaiEndpoint');
 
 // ── Configuration helpers ──────────────────────────────────────────
 
-const OPENAI_HOST = 'api.openai.com';
-const OPENAI_PATH = '/v1/chat/completions';
 const MAX_TOOL_ROUNDS = 3;
 
 const shouldAllowInsecureTls = () => {
@@ -72,8 +71,7 @@ const callOpenAI = ({ apiKey, model, messages, tools }) =>
 
         const req = https.request(
             {
-                hostname: OPENAI_HOST,
-                path: OPENAI_PATH,
+                ...getOpenAIEndpoint('/chat/completions'),
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

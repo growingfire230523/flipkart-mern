@@ -4,8 +4,6 @@ const ErrorHandler = require('../utils/errorHandler');
 const asyncErrorHandler = require('../middlewares/asyncErrorHandler');
 
 const PERFUME_SUBCATEGORIES = new Set(['Premium Perfumes', 'Mens Perfumes', 'Womens Perfumes']);
-const OPENAI_HOST = 'api.openai.com';
-const OPENAI_PATH = '/v1/chat/completions';
 
 const shouldAllowInsecureTls = () => {
   const flag = process.env.OPENAI_INSECURE_TLS || process.env.VOICE_TRANSCRIBE_INSECURE_TLS;
@@ -283,7 +281,7 @@ const summarizeCandidate = (product) => ({
 const callGptPicker = async ({ answers, candidates }) => {
   const azureConfig = getAzureOpenAIConfig();
   const apiKey = process.env.OPENAI_API_KEY;
-  const model = String(process.env.LEXY_FRAGRANCE_MODEL || 'gpt-4o-mini').trim();
+  const model = String(process.env.LEXY_FRAGRANCE_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
 
   if (!azureConfig && !apiKey) return null;
 
@@ -312,8 +310,9 @@ const callGptPicker = async ({ answers, candidates }) => {
   const body = Buffer.from(JSON.stringify(payload));
 
   return new Promise((resolve, reject) => {
-    const hostname = azureConfig ? azureConfig.hostname : OPENAI_HOST;
-    const path = azureConfig ? azureConfig.path : OPENAI_PATH;
+    const endpoint = azureConfig
+      ? { hostname: azureConfig.hostname, path: azureConfig.path }
+      : getOpenAIEndpoint('/chat/completions');
     const headers = azureConfig
       ? { 'api-key': azureConfig.apiKey, 'Content-Type': 'application/json', 'Content-Length': body.length }
       : { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Content-Length': body.length };
@@ -321,8 +320,8 @@ const callGptPicker = async ({ answers, candidates }) => {
     const req = https.request(
       {
         method: 'POST',
-        hostname,
-        path,
+        hostname: endpoint.hostname,
+        path: endpoint.path,
         headers,
         ...(shouldAllowInsecureTls() ? { rejectUnauthorized: false } : null),
         timeout: 30_000,

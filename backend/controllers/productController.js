@@ -1,5 +1,6 @@
 const Product = require('../models/productModel');
 const DealConfig = require('../models/dealConfigModel');
+const { getOpenAIEndpoint } = require('../utils/openaiEndpoint');
 const Order = require('../models/orderModel');
 const asyncErrorHandler = require('../middlewares/asyncErrorHandler');
 const SearchFeatures = require('../utils/searchFeatures');
@@ -11,6 +12,8 @@ const { searchProducts, suggestProducts } = require('../services/meiliProductSea
 const { upsertProductToMeili, deleteProductFromMeili } = require('../services/meiliProductSync');
 const { getSmartSuggestions, recordSearch, getTrendingSearches, invalidateKeywordIndex } = require('../services/smartSearchService');
 const { addCategoriesFromProduct } = require('./categoryController');
+const { toStringList, applyCategoryMatch } = require('../utils/categoryUtils');
+
 
 const HOME_PRODUCT_CARD_SELECT = [
     'name',
@@ -131,7 +134,7 @@ const callChatCompletionsJson = async ({ system, user, model, temperature = 0.2 
     if (!azureConfig && !apiKey) return null;
 
     const payload = {
-        model: azureConfig ? undefined : String(model || 'gpt-4o-mini').trim(),
+        model: azureConfig ? undefined : String(model || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
         temperature,
         response_format: { type: 'json_object' },
         messages: [
@@ -141,8 +144,9 @@ const callChatCompletionsJson = async ({ system, user, model, temperature = 0.2 
     };
 
     const body = Buffer.from(JSON.stringify(payload));
-    const hostname = azureConfig ? azureConfig.hostname : 'api.openai.com';
-    const path = azureConfig ? azureConfig.path : '/v1/chat/completions';
+    const endpoint = azureConfig
+        ? { hostname: azureConfig.hostname, path: azureConfig.path }
+        : getOpenAIEndpoint('/chat/completions');
     const headers = azureConfig
         ? { 'api-key': azureConfig.apiKey, 'Content-Type': 'application/json', 'Content-Length': body.length }
         : { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Content-Length': body.length };
@@ -155,8 +159,8 @@ const callChatCompletionsJson = async ({ system, user, model, temperature = 0.2 
         const req = https.request(
             {
                 method: 'POST',
-                hostname,
-                path,
+                hostname: endpoint.hostname,
+                path: endpoint.path,
                 headers,
                 ...(allowInsecureTls ? { rejectUnauthorized: false } : null),
                 timeout: 30_000,
@@ -496,7 +500,7 @@ exports.getAllProducts = asyncErrorHandler(async (req, res, next) => {
         json = json.replace(/\b(gt|gte|lt|lte)\b/g, (key) => `$${key}`);
 
         try {
-            return JSON.parse(json);
+            return applyCategoryMatch(JSON.parse(json));
         } catch {
             return {};
         }
@@ -823,7 +827,7 @@ exports.getMakeMyKitProducts = asyncErrorHandler(async (req, res) => {
     const KIT_SIZE = 7;
     const rawQuery = String(req.query.query || req.query.q || '').trim();
 
-    const model = String(process.env.LEXY_MAKE_MY_KIT_MODEL || 'gpt-4o-mini').trim();
+    const model = String(process.env.LEXY_MAKE_MY_KIT_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
     const perCategoryCandidateLimit = Math.max(6, Math.min(20, Number(process.env.LEXY_MAKE_MY_KIT_PER_CATEGORY_LIMIT || 12)));
     const gptPickCandidateLimit = Math.max(8, Math.min(30, Number(process.env.LEXY_MAKE_MY_KIT_GPT_PICK_LIMIT || 18)));
 
@@ -1242,11 +1246,20 @@ const getOrCreateDealConfig = async () => {
 // Get Deal Config (public)
 exports.getDealConfig = asyncErrorHandler(async (req, res) => {
     const config = await getOrCreateDealConfig();
+
+    // The Deal of the Day rotates once a day. When the admin did not set an
+    // explicit end time, report the end of today so the countdown shows a real
+    // time instead of "Not set".
+    let dealOfDayEndsAt = config.dealOfDayEndsAt || null;
+    if (!dealOfDayEndsAt && (await Product.exists({ dealOfDay: true }))) {
+        dealOfDayEndsAt = getDefaultDealEndsAt();
+    }
+
     res.status(200).json({
         success: true,
         endsAt: config.endsAt,
         dealOfDayProductId: config.dealOfDayProductId || '',
-        dealOfDayEndsAt: config.dealOfDayEndsAt || null,
+        dealOfDayEndsAt,
         heroImageUrl: config.heroImageUrl || '',
         heroLink: config.heroLink || '',
     });
@@ -1440,8 +1453,13 @@ exports.getAdminProducts = asyncErrorHandler(async (req, res, next) => {
         }
     }
 
-    if (category) query.category = category;
-    if (subCategory) query.subCategory = subCategory;
+    // Match the primary value or any value in the product lists.
+    const categoryClauses = [];
+    if (category) categoryClauses.push({ $or: [{ category }, { categories: category }] });
+    if (subCategory) categoryClauses.push({ $or: [{ subCategory }, { subCategories: subCategory }] });
+    if (categoryClauses.length > 0) {
+        query.$and = [...(Array.isArray(query.$and) ? query.$and : []), ...categoryClauses];
+    }
 
     const priceGte = pickRange('price', 'gte');
     const priceLte = pickRange('price', 'lte');
@@ -1607,6 +1625,19 @@ exports.createProduct = asyncErrorHandler(async (req, res, next) => {
         req.body.isGiftable = parseBoolean(req.body.isGiftable);
     }
 
+    // Categories / sub-categories: accept an array, a JSON string or a plain string.
+    // Keep the single fields in sync with the lists so filters always match.
+    const categories = toStringList(req.body.categories ?? req.body.category);
+    const subCategories = toStringList(req.body.subCategories ?? req.body.subCategory);
+    if (categories.length > 0) {
+        req.body.categories = categories;
+        req.body.category = String(req.body.category || '').trim() || categories[0];
+    }
+    if (subCategories.length > 0) {
+        req.body.subCategories = subCategories;
+        req.body.subCategory = String(req.body.subCategory || '').trim() || subCategories[0];
+    }
+
     const deriveBaseFromVariants = (variants, firstKey) => {
         if (!Array.isArray(variants) || variants.length <= 0) return;
         const first = variants[0];
@@ -1720,6 +1751,14 @@ exports.updateProduct = asyncErrorHandler(async (req, res, next) => {
     if (req.body.categories !== undefined) req.body.categories = parseMultiField(req.body.categories);
     if (req.body.subCategories !== undefined) req.body.subCategories = parseMultiField(req.body.subCategories);
 
+    // Keep the single fields in sync with the lists so filters always match.
+    if (Array.isArray(req.body.categories) && req.body.categories.length > 0 && !String(req.body.category || '').trim()) {
+        req.body.category = req.body.categories[0];
+    }
+    if (Array.isArray(req.body.subCategories) && req.body.subCategories.length > 0 && !String(req.body.subCategory || '').trim()) {
+        req.body.subCategory = req.body.subCategories[0];
+    }
+
     req.body.user = req.user.id;
 
     // Catalogue highlight tags (optional) - only overwrite if client sent them
@@ -1779,6 +1818,9 @@ exports.updateProduct = asyncErrorHandler(async (req, res, next) => {
         runValidators: true,
         useFindAndModify: false,
     });
+
+    // Save custom categories and subcategories added while editing.
+    await addCategoriesFromProduct(product.categories, product.subCategories);
 
     // Best-effort Meilisearch sync (do not block the request)
     upsertProductToMeili(product);
@@ -1983,8 +2025,7 @@ exports.generateProductDescription = asyncErrorHandler(async (req, res, next) =>
     const description = await new Promise((resolve, reject) => {
         const reqHttp = https.request(
             {
-                hostname: 'api.openai.com',
-                path: '/v1/chat/completions',
+                ...getOpenAIEndpoint('/chat/completions'),
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

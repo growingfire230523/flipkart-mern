@@ -10,6 +10,7 @@ const {
     getTracking,
     estimateShipping,
     checkCodAvailability,
+    getDeliveryEstimate,
 } = require('../controllers/shiprocketController');
 const { isAuthenticatedUser, authorizeRoles } = require('../middlewares/auth');
 
@@ -17,6 +18,9 @@ const router = express.Router();
 
 // ── Public webhook (Shiprocket pushes updates here) ────────────────
 router.route('/logistics/webhook').post(shiprocketWebhook);
+
+// ── Public delivery check for the product page ────────────────────
+router.route('/shipping/delivery-estimate').get(getDeliveryEstimate);
 
 // ── Customer actions ───────────────────────────────────────────────
 router.route('/order/:id/cancel').put(isAuthenticatedUser, cancelOrder);

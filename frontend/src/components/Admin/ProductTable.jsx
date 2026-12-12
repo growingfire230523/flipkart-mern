@@ -53,6 +53,38 @@ const ProductTable = () => {
         || initialFilters.stockMin || initialFilters.stockMax
     ));
 
+    // Categories and sub-categories saved from the product form, so the filters list them too.
+    const [extraCategories, setExtraCategories] = useState([]);
+    const [extraSubCategories, setExtraSubCategories] = useState([]);
+
+    useEffect(() => {
+        let mounted = true;
+        const load = async () => {
+            try {
+                const [catRes, subRes] = await Promise.all([
+                    axios.get('/api/v1/categories'),
+                    axios.get('/api/v1/subcategories'),
+                ]);
+                if (!mounted) return;
+                const dbCategories = Array.isArray(catRes?.data?.categories) ? catRes.data.categories : [];
+                const dbSubCategories = Array.isArray(subRes?.data?.subCategories) ? subRes.data.subCategories : [];
+                const hardcodedSubs = Object.values(subCategoriesByCategory).flat();
+                setExtraCategories(dbCategories.filter((c) => !categories.includes(c)));
+                setExtraSubCategories(dbSubCategories.filter((s) => !hardcodedSubs.includes(s)));
+            } catch (err) {
+                console.warn('[ProductTable] Category load failed:', err?.message);
+            }
+        };
+
+        load();
+        return () => { mounted = false; };
+    }, []);
+
+    const categoryOptions = useMemo(
+        () => Array.from(new Set([...categories, ...extraCategories])),
+        [extraCategories]
+    );
+
     // Keep the URL in step with the filters, so a reload or a shared link keeps them.
     useEffect(() => {
         const next = new URLSearchParams();
@@ -126,14 +158,18 @@ const ProductTable = () => {
         }
     };
 
-    // Sub category list follows the chosen category.
-    const subCategoryOptions = useMemo(() => (
-        category ? (subCategoriesByCategory[category] || []) : []
-    ), [category]);
+    // Sub category list follows the chosen category, plus the custom ones.
+    const subCategoryOptions = useMemo(
+        () => Array.from(new Set([
+            ...(category ? (subCategoriesByCategory[category] || []) : []),
+            ...extraSubCategories,
+        ])),
+        [category, extraSubCategories]
+    );
 
     const handleCategoryChange = (value) => {
         setCategory(value);
-        const allowed = subCategoriesByCategory[value] || [];
+        const allowed = [...(subCategoriesByCategory[value] || []), ...extraSubCategories];
         if (subCategory && !allowed.includes(subCategory)) setSubCategory('');
     };
 
@@ -284,7 +320,7 @@ const ProductTable = () => {
                             className="w-full border border-gray-200 rounded-md px-3 py-2 bg-white/80 text-primary-darkBlue"
                         >
                             <option value="">All categories</option>
-                            {categories.map((c) => (
+                            {categoryOptions.map((c) => (
                                 <option key={c} value={c}>{c}</option>
                             ))}
                         </select>

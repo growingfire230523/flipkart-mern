@@ -1,3 +1,5 @@
+const { applyCategoryMatch } = require('./categoryUtils');
+
 class SearchFeatures {
     constructor(query, queryString) {
         this.query = query
@@ -34,7 +36,7 @@ class SearchFeatures {
 
         // console.log(JSON.parse(queryString));
 
-        this.query = this.query.find(JSON.parse(queryString));
+        this.query = this.query.find(applyCategoryMatch(JSON.parse(queryString)));
         return this;
     }
 
