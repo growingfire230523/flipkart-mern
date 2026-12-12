@@ -106,6 +106,37 @@ const NewProduct = () => {
         setSpecsInput({ ...specsInput, [e.target.name]: e.target.value });
     }
 
+    // Load saved categories from DB on mount
+    useEffect(() => {
+        const loadCategories = async () => {
+            try {
+                const { data } = await axios.get('/api/v1/categories');
+                if (data.success && Array.isArray(data.categories)) {
+                    const dbCategories = data.categories.filter(c => !categories.includes(c));
+                    setSessionExtraCategories(dbCategories);
+                }
+            } catch (err) {
+                console.warn('[loadCategories] Failed:', err.message);
+            }
+        };
+
+        const loadSubCategories = async () => {
+            try {
+                const { data } = await axios.get('/api/v1/subcategories');
+                if (data.success && Array.isArray(data.subCategories)) {
+                    const allHardcoded = Object.values(subCategoriesByCategory).flat();
+                    const dbSubs = data.subCategories.filter(s => !allHardcoded.includes(s));
+                    setSessionExtraSubCategories(dbSubs);
+                }
+            } catch (err) {
+                console.warn('[loadSubCategories] Failed:', err.message);
+            }
+        };
+
+        loadCategories();
+        loadSubCategories();
+    }, []);
+
     // All categories available in this session (hardcoded + admin-added)
     const allCategories = [...categories, ...sessionExtraCategories];
 
@@ -357,6 +388,12 @@ const NewProduct = () => {
         if (isColorProduct) setIsColorProduct(false);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isSizeProduct]);
+
+    // For non-variant products, sync stock with openingQty
+    useEffect(() => {
+        if (isVolumeProduct || isSizeProduct || isColorProduct) return;
+        setStock(Number(openingQty) || 0);
+    }, [openingQty, isVolumeProduct, isSizeProduct, isColorProduct]);
 
     const generateItemCode = () => {
         const code = Array.from({ length: 13 }, () => Math.floor(Math.random() * 10)).join('');

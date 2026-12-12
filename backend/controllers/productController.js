@@ -10,6 +10,7 @@ const { isMeiliEnabled } = require('../services/meiliClient');
 const { searchProducts, suggestProducts } = require('../services/meiliProductSearch');
 const { upsertProductToMeili, deleteProductFromMeili } = require('../services/meiliProductSync');
 const { getSmartSuggestions, recordSearch, getTrendingSearches, invalidateKeywordIndex } = require('../services/smartSearchService');
+const { addCategoriesFromProduct } = require('./categoryController');
 
 const HOME_PRODUCT_CARD_SELECT = [
     'name',
@@ -1582,7 +1583,15 @@ exports.createProduct = asyncErrorHandler(async (req, res, next) => {
     else if (isSizeProduct && sizeVariants.length > 0) deriveBaseFromVariants(sizeVariants, 'size');
     else if (isVolumeProduct && volumeVariants.length > 0) deriveBaseFromVariants(volumeVariants, 'volume');
 
+    // Use Opening Quantity as initial stock if not a variant product
+    if (!isColorProduct && !isSizeProduct && !isVolumeProduct && req.body.openingQty !== undefined) {
+        req.body.stock = Number(req.body.openingQty) || 0;
+    }
+
     const product = await Product.create(req.body);
+
+    // Save custom categories and subcategories to DB
+    await addCategoriesFromProduct(req.body.categories, req.body.subCategories);
 
     // Best-effort Meilisearch sync (do not block the request)
     upsertProductToMeili(product);
@@ -1972,4 +1981,29 @@ exports.generateProductDescription = asyncErrorHandler(async (req, res, next) =>
     });
 
     res.status(200).json({ success: true, description });
+});
+
+// Migrate existing products: Set stock from openingQty for products with stock=0 but openingQty>0
+exports.migrateStockFromOpeningQty = asyncErrorHandler(async (req, res, next) => {
+    // Find all products where stock is 0 but openingQty is greater than 0
+    const products = await Product.find({
+        stock: 0,
+        openingQty: { $gt: 0 },
+        isVolumeProduct: { $ne: true },
+        isSizeProduct: { $ne: true },
+        isColorProduct: { $ne: true },
+    });
+
+    let updated = 0;
+    for (const product of products) {
+        product.stock = Number(product.openingQty) || 0;
+        await product.save({ validateBeforeSave: false });
+        updated++;
+    }
+
+    res.status(200).json({
+        success: true,
+        message: `Migration complete: ${updated} products updated`,
+        updatedCount: updated,
+    });
 });

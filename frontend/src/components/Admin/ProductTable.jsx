@@ -92,6 +92,7 @@ const ProductTable = () => {
     products && products.forEach((item) => {
         rows.push({
             id: item._id,
+            itemCode: item.itemCode || '',
             name: item.name,
             image: item.images?.[0]?.url,
             category: item.category,
@@ -223,7 +224,7 @@ const ProductTable = () => {
                     <table className="min-w-full text-sm">
                         <thead className="sticky top-0 bg-white/90 backdrop-blur border-b border-gray-200">
                             <tr className="text-left text-primary-darkBlue">
-                                <th className="px-4 py-3 whitespace-nowrap">Product ID</th>
+                                <th className="px-4 py-3 whitespace-nowrap">Item Code</th>
                                 <th className="px-4 py-3 whitespace-nowrap">Name</th>
                                 <th className="px-4 py-3 whitespace-nowrap">Category</th>
                                 <th className="px-4 py-3 whitespace-nowrap">Stock</th>
@@ -240,7 +241,7 @@ const ProductTable = () => {
                                 const isDeal = Boolean(row.dealOfDay);
                                 return (
                                     <tr key={row.id} className="hover:bg-primary-pink/5">
-                                        <td className="px-4 py-3 text-primary-grey whitespace-nowrap">{row.id}</td>
+                                        <td className="px-4 py-3 text-primary-grey whitespace-nowrap">{row.itemCode || '—'}</td>
                                         <td className="px-4 py-3">
                                             <div className="flex items-center gap-2 min-w-[260px]">
                                                 <div className="w-10 h-10 rounded-full bg-gray-100 overflow-hidden flex-shrink-0">

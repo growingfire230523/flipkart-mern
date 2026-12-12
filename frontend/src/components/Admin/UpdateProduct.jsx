@@ -180,6 +180,37 @@ const UpdateProduct = () => {
         });
     }
 
+    // Load saved categories from DB on mount
+    useEffect(() => {
+        const loadCategories = async () => {
+            try {
+                const { data } = await axios.get('/api/v1/categories');
+                if (data.success && Array.isArray(data.categories)) {
+                    const dbCategories = data.categories.filter(c => !categories.includes(c));
+                    setSessionExtraCategories(dbCategories);
+                }
+            } catch (err) {
+                console.warn('[loadCategories] Failed:', err.message);
+            }
+        };
+
+        const loadSubCategories = async () => {
+            try {
+                const { data } = await axios.get('/api/v1/subcategories');
+                if (data.success && Array.isArray(data.subCategories)) {
+                    const allHardcoded = Object.values(subCategoriesByCategory).flat();
+                    const dbSubs = data.subCategories.filter(s => !allHardcoded.includes(s));
+                    setSessionExtraSubCategories(dbSubs);
+                }
+            } catch (err) {
+                console.warn('[loadSubCategories] Failed:', err.message);
+            }
+        };
+
+        loadCategories();
+        loadSubCategories();
+    }, []);
+
     const generateItemCode = () => {
         const code = Array.from({ length: 13 }, () => Math.floor(Math.random() * 10)).join('');
         setItemCode(code);

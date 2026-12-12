@@ -168,14 +168,15 @@ const Header = () => {
               <CompareArrowsIcon />
             </Link>
 
-            <Link
+            {/* MILAARI Recommendations - Hidden */}
+            {/* <Link
               to="/lexi-recommendations"
               aria-label="MILAARI Recommendations"
               title="MILAARI Recommendations"
               className={iconLinkClassName(location.pathname === '/lexi-recommendations')}
             >
               <StarLogo className="w-5 h-5" aria-hidden="true" focusable="false" />
-            </Link>
+            </Link> */}
           </div>
 
           <div className="hidden sm:flex items-center gap-3 sm:gap-4">
@@ -329,13 +330,14 @@ const Header = () => {
               >
                 Compare Products
               </Link>
-              <Link
+              {/* MILAARI Recommendations - Hidden */}
+              {/* <Link
                 to="/lexi-recommendations"
                 onClick={() => setMobileMenuOpen(false)}
                 className="block py-2 border-b border-white/10"
               >
                 MILAARI Recommendations
-              </Link>
+              </Link> */}
 
               <div className="pt-3 text-xs uppercase tracking-wide opacity-80">Shopping</div>
               <button

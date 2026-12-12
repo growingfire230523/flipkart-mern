@@ -260,10 +260,9 @@ const Footer = () => {
           <div className="w-full bg-white border-t border-black/10">
             <div className="max-w-screen-2xl mx-auto px-4 sm:px-10 py-8">
               <div className="text-primary-darkBlue/80 text-[12px] leading-5 font-light">
-                2013-2025 © Islestarr Holdings Ltd., trading as Charlotte Tilbury Beauty. All rights reserved. Company number 08037372,
-                registered in the United Kingdom. Registered Office Address: 8 Surrey Street, London, United Kingdom WC2R 2ND. VAT
-                number: GB 144 0736 30. Responsible Person Address: Ormond Building, 31-36 Ormond Quay Upper, Dublin 7, D07 N5YH,
-                Ireland. <Link to="/" className="underline underline-offset-2">Contact us</Link>
+                © 2024-2025 MILAARI. All rights reserved.
+                Registered Office: India.
+                <Link to="/" className="underline underline-offset-2 ml-1">Contact us</Link>
               </div>
 
               <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-primary-darkBlue text-[12px] font-light">

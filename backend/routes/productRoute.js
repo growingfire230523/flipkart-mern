@@ -1,5 +1,5 @@
 const express = require('express');
-const { getAllProducts, getProductSuggestions, getProductDetails, updateProduct, deleteProduct, getProductReviews, deleteReview, createProductReview, createProduct, getAdminProducts, getProducts, getTopRatedProducts, getNewInProducts, getBestSellerProducts, getMakeMyKitProducts, getDealProducts, toggleDealOfDay, getDealConfig, updateDealConfig, generateProductDescription } = require('../controllers/productController');
+const { getAllProducts, getProductSuggestions, getProductDetails, updateProduct, deleteProduct, getProductReviews, deleteReview, createProductReview, createProduct, getAdminProducts, getProducts, getTopRatedProducts, getNewInProducts, getBestSellerProducts, getMakeMyKitProducts, getDealProducts, toggleDealOfDay, getDealConfig, updateDealConfig, generateProductDescription, migrateStockFromOpeningQty } = require('../controllers/productController');
 const { isAuthenticatedUser, authorizeRoles } = require('../middlewares/auth');
 
 const router = express.Router();
@@ -27,6 +27,9 @@ router.route('/admin/product/:id/deal')
 
 router.route('/admin/deals/config')
     .put(isAuthenticatedUser, authorizeRoles("admin"), updateDealConfig);
+
+router.route('/admin/products/migrate-stock')
+    .post(isAuthenticatedUser, authorizeRoles("admin"), migrateStockFromOpeningQty);
 
 router.route('/product/:id').get(getProductDetails);
 
